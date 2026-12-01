@@ -10,6 +10,8 @@
 #include <conio.h>
 #include <mutex>
 #include "config.h"
+#include "memory.h"
+#include <exception>
 
 using namespace std;
 
@@ -232,8 +234,21 @@ void readcommand(const string& command) {
         }
 
         if (loadConfig("config.txt")) {
+            // MO2 - Initialize physical memory before starting CPU workers
+            try {
+                memoryManager.initialize(
+                    systemConfig.maxOverallMem,
+                    systemConfig.memPerFrame
+                );
+            }
+            catch (const std::exception& e) {
+                cout << "Error: Memory initialization failed: "
+                    << e.what() << endl;
+                return;
+            }
+
             isInitialized = true;
-            startscheduler(); // Automatically start CPU worker threads after initializing
+            startscheduler();
 
             cout << "System initialized successfully." << endl;
             cout << "CPU cores: " << systemConfig.numCpu << endl;
@@ -244,6 +259,27 @@ void readcommand(const string& command) {
             cout << "Max instructions: " << systemConfig.maxIns << endl;
             cout << "Delay per execution: " << systemConfig.delaysPerExec << endl;
             cout << endl;
+
+            // MO2 - Memory configuration
+            MemoryStats memoryStats = memoryManager.getStats();
+
+            cout << "Total memory: "
+                << memoryStats.totalMemory << " bytes" << endl;
+
+            cout << "Memory per frame: "
+                << memoryStats.frameSize << " bytes" << endl;
+
+            cout << "Total frames: "
+                << memoryStats.totalFrames << endl;
+
+            cout << "Minimum process memory: "
+                << systemConfig.minMemPerProc << " bytes" << endl;
+
+            cout << "Maximum process memory: "
+                << systemConfig.maxMemPerProc << " bytes" << endl;
+
+            cout << "Available physical memory: "
+                << memoryStats.freeMemory << " bytes" << endl;
         }
 
         return;
