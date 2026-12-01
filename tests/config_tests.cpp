@@ -38,7 +38,11 @@ string validConfig(
     unsigned int batch = 1,
     unsigned int minIns = 1000,
     unsigned int maxIns = 2000,
-    unsigned int delay = 0)
+    unsigned int delay = 0,
+    unsigned int totalMem = 16384,
+    unsigned int frameSize = 256,
+    unsigned int minMem = 1024,
+    unsigned int maxMem = 4096)
 {
     return
         "num-cpu " + to_string(cpu) + "\n" +
@@ -47,7 +51,11 @@ string validConfig(
         "batch-process-freq " + to_string(batch) + "\n" +
         "min-ins " + to_string(minIns) + "\n" +
         "max-ins " + to_string(maxIns) + "\n" +
-        "delays-per-exec " + to_string(delay) + "\n";
+        "delays-per-exec " + to_string(delay) + "\n" +
+        "max-overall-mem " + to_string(totalMem) + "\n" +
+        "mem-per-frame " + to_string(frameSize) + "\n" +
+        "min-mem-per-proc " + to_string(minMem) + "\n" +
+        "max-mem-per-proc " + to_string(maxMem) + "\n";
 }
 
 
@@ -432,6 +440,114 @@ int main()
 
     cout << endl << "--- Value Verification ---" << endl;
     testLoadedValues();
+
+    // ============================================
+    // MO2 - Memory Configuration Tests
+    // ============================================
+
+    cout << "\n--- MO2 Memory Configuration ---" << endl;
+
+    // Valid memory configuration
+    writeConfig(validConfig());
+    expect(loadConfig(TEST_FILE),
+        "Accept valid MO2 memory configuration");
+
+    // Minimum memory boundary
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            64, 64, 64, 64));
+    expect(loadConfig(TEST_FILE),
+        "Accept minimum memory size (64 bytes)");
+
+    // Maximum memory boundary
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            65536, 65536, 65536, 65536));
+    expect(loadConfig(TEST_FILE),
+        "Accept maximum memory size (65536 bytes)");
+
+    // Memory below minimum
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            32, 64, 64, 64));
+    expect(!loadConfig(TEST_FILE),
+        "Reject memory below 64 bytes");
+
+    // Memory above maximum
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            131072, 256, 1024, 4096));
+    expect(!loadConfig(TEST_FILE),
+        "Reject memory above 65536 bytes");
+
+    // Memory is not a power of 2
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            10000, 256, 1024, 4096));
+    expect(!loadConfig(TEST_FILE),
+        "Reject non-power-of-two total memory");
+
+    // Invalid frame size
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            16384, 100, 1024, 4096));
+    expect(!loadConfig(TEST_FILE),
+        "Reject non-power-of-two frame size");
+
+    // Invalid minimum process memory
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            16384, 256, 1000, 4096));
+    expect(!loadConfig(TEST_FILE),
+        "Reject non-power-of-two minimum process memory");
+
+    // Invalid maximum process memory
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            16384, 256, 1024, 5000));
+    expect(!loadConfig(TEST_FILE),
+        "Reject non-power-of-two maximum process memory");
+
+    // Frame larger than physical memory
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            1024, 2048, 1024, 4096));
+    expect(!loadConfig(TEST_FILE),
+        "Reject frame larger than physical memory");
+
+    // Invalid process memory range
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            16384, 256, 4096, 1024));
+    expect(!loadConfig(TEST_FILE),
+        "Reject minimum process memory greater than maximum");
+
+    // Virtual memory larger than physical memory
+    writeConfig(validConfig(4, "rr", 5, 1, 1000, 2000, 0,
+                            1024, 256, 2048, 8192));
+    expect(loadConfig(TEST_FILE),
+        "Accept virtual memory larger than physical memory");
+
+    // Missing memory parameter
+    string missingMemory = validConfig();
+    missingMemory.erase(missingMemory.find("max-mem-per-proc"));
+
+    writeConfig(missingMemory);
+    expect(!loadConfig(TEST_FILE),
+        "Reject missing MO2 memory parameter");
+
+    // Duplicate memory parameter
+    writeConfig(validConfig() + "max-overall-mem 16384\n");
+    expect(!loadConfig(TEST_FILE),
+        "Reject duplicate memory parameter");
+
+    // Verify stored memory configuration values
+    writeConfig(validConfig());
+
+    bool memoryConfigLoaded = loadConfig(TEST_FILE);
+
+    expect(memoryConfigLoaded &&
+        systemConfig.maxOverallMem == 16384 &&
+        systemConfig.memPerFrame == 256 &&
+        systemConfig.minMemPerProc == 1024 &&
+        systemConfig.maxMemPerProc == 4096,
+        "Memory configuration values are stored correctly");
+
+    // Verify number of physical frames
+    expect(memoryConfigLoaded &&
+        systemConfig.maxOverallMem /
+        systemConfig.memPerFrame == 64,
+        "Correct number of physical memory frames");
 
 
     cout << endl;

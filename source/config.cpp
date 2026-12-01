@@ -8,6 +8,13 @@ using namespace std;
 Config systemConfig;
 bool isInitialized = false;
 
+// MO2: Memory must be a power of 2 between 64 and 65536 bytes
+bool isValidMemorySize(unsigned int size) {
+    return size >= 64 &&
+           size <= 65536 &&
+           (size & (size - 1)) == 0;
+}
+
 bool loadConfig(const string& filename) {
     ifstream file(filename);
 
@@ -16,8 +23,7 @@ bool loadConfig(const string& filename) {
         return false;
     }
 
-    // Store values here first so systemConfig is only changed
-    // after the entire configuration has been validated.
+    // Only update systemConfig after all values are validated
     Config tempConfig{};
 
     string key;
@@ -90,6 +96,32 @@ bool loadConfig(const string& filename) {
                 return false;
             }
         }
+
+        // MO2 - Memory Management Parameters
+        else if (key == "max-overall-mem") {
+            if (!(file >> tempConfig.maxOverallMem)) {
+                cout << "Error: Invalid value for max-overall-mem." << endl;
+                return false;
+            }
+        }
+        else if (key == "mem-per-frame") {
+            if (!(file >> tempConfig.memPerFrame)) {
+                cout << "Error: Invalid value for mem-per-frame." << endl;
+                return false;
+            }
+        }
+        else if (key == "min-mem-per-proc") {
+            if (!(file >> tempConfig.minMemPerProc)) {
+                cout << "Error: Invalid value for min-mem-per-proc." << endl;
+                return false;
+            }
+        }
+        else if (key == "max-mem-per-proc") {
+            if (!(file >> tempConfig.maxMemPerProc)) {
+                cout << "Error: Invalid value for max-mem-per-proc." << endl;
+                return false;
+            }
+        }
         else {
             cout << "Error: Unknown configuration parameter: "
                  << key << "." << endl;
@@ -99,8 +131,8 @@ bool loadConfig(const string& filename) {
 
     file.close();
 
-    // All seven configuration parameters are required
-    if (foundKeys.size() != 7) {
+    // All eleven configuration parameters are required
+    if (foundKeys.size() != 11) {
         cout << "Error: Missing configuration parameter(s)." << endl;
         return false;
     }
@@ -142,6 +174,31 @@ bool loadConfig(const string& filename) {
     // Minimum cannot be greater than maximum
     if (tempConfig.minIns > tempConfig.maxIns) {
         cout << "Error: min-ins cannot be greater than max-ins." << endl;
+        return false;
+    }
+
+    // MO2 - Validate memory sizes
+    if (!isValidMemorySize(tempConfig.maxOverallMem) ||
+        !isValidMemorySize(tempConfig.memPerFrame) ||
+        !isValidMemorySize(tempConfig.minMemPerProc) ||
+        !isValidMemorySize(tempConfig.maxMemPerProc)) {
+
+        cout << "Error: Memory sizes must be powers of 2 "
+             << "between 64 and 65536 bytes." << endl;
+        return false;
+    }
+
+    // Physical memory must contain at least one frame
+    if (tempConfig.memPerFrame > tempConfig.maxOverallMem) {
+        cout << "Error: mem-per-frame cannot exceed "
+             << "max-overall-mem." << endl;
+        return false;
+    }
+
+    // Validate process memory range
+    if (tempConfig.minMemPerProc > tempConfig.maxMemPerProc) {
+        cout << "Error: min-mem-per-proc cannot exceed "
+             << "max-mem-per-proc." << endl;
         return false;
     }
 
