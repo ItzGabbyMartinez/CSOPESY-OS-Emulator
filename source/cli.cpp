@@ -132,11 +132,31 @@ static void printProcessSmi(Process* p) {
     cout << endl;
 }
 
+// Turns the text typed after "screen -s <name>" into a memory size in bytes.
+// Returns true only when the text is a plain whole number that is a power of 2 from 64 to 65536.
+static bool parseMemorySize(const string& text, unsigned int& size) {
+    if (text.empty()) return false;                     // nothing was typed
+
+    unsigned int value = 0;
+    for (char c : text) {
+        if (!isdigit(static_cast<unsigned char>(c)))    // letters, signs, dots, "0x" and so on are not allowed
+            return false;
+
+        value = value * 10 + (c - '0');                 // add this digit to the number
+        if (value > 65536) return false;                // already above the maximum, stop
+    }
+
+    if (!isValidMemorySize(value)) return false;        // must be a power of 2 from 64 to 65536
+
+    size = value;
+    return true;
+}
+
 // handles: screen -s <name> and screen -r <name> and screen -ls
 static void handleScreenCommand(const string& arg) {
     istringstream iss(arg);
-    string opt, name, extra;
-    iss >> opt >> name >> extra;
+    string opt, name, inputSize, extra;
+    iss >> opt >> name >> inputSize >> extra;
 
     // 1) screen -ls
     if (opt == "-ls" && name.empty()) {
@@ -145,7 +165,16 @@ static void handleScreenCommand(const string& arg) {
     }
 
     // 2) screen -s / screen -r
-    if ((opt == "-s" || opt == "-r") && !name.empty() && extra.empty()) { // needs one and only one argument after the option
+    // screen -s needs a name AND a memory size
+    if (opt == "-s" && !name.empty() && inputSize.empty()) {
+        cout << "Input Error: screen -s requires a memory size. Usage: screen -s <process name> <process memory size>" << endl;
+        cout << endl;
+        return;
+    }
+
+    // -s needs exactly a name and a size, -r needs exactly a name
+    if ((opt == "-s" && !name.empty() && !inputSize.empty() && extra.empty()) ||
+        (opt == "-r" && !name.empty() && inputSize.empty())) {
 
         // check for valid input first
         for (char c : name) {
@@ -157,6 +186,18 @@ static void handleScreenCommand(const string& arg) {
         }
 
         if (opt == "-s") {
+
+            // the size must be a power of 2 from 64 to 65536 bytes
+            unsigned int memorySize = 0;
+            if (!parseMemorySize(inputSize, memorySize)) {
+                cout << "Input Error: invalid memory allocation. "
+                     << "Size must be a power of 2 from 64 to 65536 bytes (2^6 to 2^16)." << endl;
+                cout << endl;
+                return;
+            }
+            // TODO: once Process has a memory size field, store memorySize on the process
+            // (and register it with memoryManager) after createProcess below.
+            
             // create a new process, give it random instructions, and put it in the ready queue
             Process* p = createProcess(name);
             if (p == nullptr) {
@@ -198,7 +239,7 @@ static void handleScreenCommand(const string& arg) {
 
     // anything else BESIDES -s, -r, and -ls is not a valid screen command
     cout << "Input Error: invalid screen command." << endl;
-    cout << "Usage: screen -s <process name> | screen -r <process name> | screen -ls" << endl;
+    cout << "Usage: screen -s <process name> <process memory size> | screen -r <process name> | screen -ls" << endl;
     cout << endl;
 }
 
@@ -389,10 +430,10 @@ void showhelp() {
     cout << "vmstat           - Shows memory, CPU tick and paging statistics\n\n";
     
     cout << "  [ Screen Commands ]\n";
-    cout << "screen -s <name> - Creates a new process and opens its screen\n";
-    cout << "screen -r <name> - Reopens the screen of a running process\n";
-    cout << "screen -ls       - Lists the running and finished processes\n";
-    cout << "process-smi      - (inside a process screen) Shows the process info and logs\n\n";
+    cout << "screen -s <name> <size>    - Creates a new process with that memory size (64 to 65536) and opens its screen\n";
+    cout << "screen -r <name>           - Reopens the screen of a running process\n";
+    cout << "screen -ls                 - Lists the running and finished processes\n";
+    cout << "process-smi                - (inside a process screen) Shows the process info and logs\n\n";
 
     cout << "  [ Marquee Controls ]\n";
     cout << "start_marquee    - Starts the marquee animation\n";
