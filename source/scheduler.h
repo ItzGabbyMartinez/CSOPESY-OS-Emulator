@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <mutex>
+#include <cstdint>
 
 struct Process;
 
@@ -12,6 +13,10 @@ void printProcessList();
 
 void startscheduler();          // starts the scheduler thread and the core threads
 void stopscheduler();           // stops and joins all of them
+
+// CPU tick counters read by vmstat (the core workers increment them)
+uint64_t getActiveCpuTicks();   // ticks where a core executed an instruction
+uint64_t getIdleCpuTicks();     // ticks where a core had nothing to run
 
 // new function prototypes for batch generation & reporting
 void startbatchgenerator();

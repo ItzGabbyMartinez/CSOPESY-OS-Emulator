@@ -38,6 +38,12 @@ mutex processMutex;
 atomic<bool> runScheduler(false);           // flag that tells the scheduler (and the cores) to keep going or stop
 thread schedulerThread;                     // the one thread that hands out processes to the cores
 
+// CPU tick counters for vmstat
+atomic<uint64_t> activeCpuTicks(0);
+atomic<uint64_t> idleCpuTicks(0);
+uint64_t getActiveCpuTicks() { return activeCpuTicks; }
+uint64_t getIdleCpuTicks() { return idleCpuTicks; }
+
 // Core tracking vectors declared here so functions below can access them
 vector<Process*> coreProcess;               // dynamic array based on systemConfig.numCpu
 vector<int> coreQuantumUsed;                // tracks RR quantum ticks per core
