@@ -83,3 +83,4 @@ Testing/
 
 # MO2 - Temporary unit test files
 /test_*.txt
+/.idea

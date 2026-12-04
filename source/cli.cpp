@@ -2,15 +2,14 @@
 #include "util.h"
 #include "marquee.h"
 #include "scheduler.h"
-#include "process.h"
 #include <iostream>
 #include <string>
-#include <sstream>
-#include <cctype>
 #include <conio.h>
 #include <mutex>
 #include "config.h"
 #include "memory.h"
+#include "report.h"
+#include "screen.h"
 #include <exception>
 
 using namespace std;
@@ -18,9 +17,6 @@ using namespace std;
 // shared command input, ownership synchronization
 string inputBuffer = "";
 mutex inputMutex;
-
-// the process whose screen the user is currently inside (nullptr = main menu)
-static Process* currentScreen = nullptr;
 
 // ============================================================
 // FEATURE 1: CONSOLE UI & COMMAND INTERPRETER
@@ -75,7 +71,7 @@ void runcli() {
                 }
                 
                 if (!command.empty()) {
-                    bool shouldQuit = (command == "exit" && currentScreen == nullptr);
+                    bool shouldQuit = (command == "exit" && !isInProcessScreen());
                     readcommand(command);
 
                     if (shouldQuit) { // only exit if user typed "exit" in the main menu, not inside a process screen
@@ -104,102 +100,6 @@ void runcli() {
     }
 }
 
-// ============================================================
-// SCREEN MULTIPLEXER & PROCESS CLI
-// ============================================================
-
-// > process-smi: prints the process name, ID and logs, then either
-// > "Current instruction line / Lines of code" or "Finished!" when the process is done.
-static void printProcessSmi(Process* p) {
-    lock_guard<mutex> consoleLock(inputMutex);  // lock the console so the output doesn't get mixed with user input
-    lock_guard<mutex> dataLock(processMutex);   // lock the process data so it doesn't change while we're printing it
-
-    cout << "Process name: " << p->name << endl;
-    cout << "ID: " << p->id << endl;
-    cout << "Logs:" << endl;
-    for (const string& line : p->logs) {
-        cout << line << endl;
-    }
-    cout << endl;
-
-    if (p->state == "Finished") {
-        cout << "Finished!" << endl;
-    } else {
-        cout << "Current instruction line: " << p->pc << endl; // uses the index of the nect instruction to be executed
-        cout << "Lines of code: " << p->instructions.size() << endl; 
-    }
-    cout << endl;
-}
-
-// handles: screen -s <name> and screen -r <name> and screen -ls
-static void handleScreenCommand(const string& arg) {
-    istringstream iss(arg);
-    string opt, name, extra;
-    iss >> opt >> name >> extra;
-
-    // 1) screen -ls
-    if (opt == "-ls" && name.empty()) {
-        printProcessList(); // lists all processes, both running and finished
-        return;
-    }
-
-    // 2) screen -s / screen -r
-    if ((opt == "-s" || opt == "-r") && !name.empty() && extra.empty()) { // needs one and only one argument after the option
-
-        // check for valid input first
-        for (char c : name) {
-            if (!isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') {
-                cout << "Input Error: process name may only contain letters, digits, '_' and '-'." << endl;
-                cout << endl;
-                return;
-            }
-        }
-
-        if (opt == "-s") {
-            // create a new process, give it random instructions, and put it in the ready queue
-            Process* p = createProcess(name);
-            if (p == nullptr) {
-                cout << "Error: a process named '" << name << "' already exists." << endl;
-                cout << endl;
-                return;
-            }
-
-            {
-                lock_guard<mutex> lock(processMutex);
-                generateRandomInstructions(*p);}
-            enqueueProcess(p);
-
-            currentScreen = p; // move into the new process screen
-        }
-        else { 
-            // reopen a process 
-            Process* p = findProcess(name);
-            bool finished = false;
-
-            if (p != nullptr) { // process found, check if it's finished
-                lock_guard<mutex> lock(processMutex);
-                finished = (p->state == "Finished");
-            }
-
-            if (p == nullptr || finished) { // process not found or already finished
-                cout << "Process " << name << " not found." << endl;
-                cout << endl;
-                return;}
-
-            currentScreen = p;
-        }
-
-        // move into the process screen: clear the console, then show the process info
-        clearscreen();
-        printProcessSmi(currentScreen);
-        return;
-    }
-
-    // anything else BESIDES -s, -r, and -ls is not a valid screen command
-    cout << "Input Error: invalid screen command." << endl;
-    cout << "Usage: screen -s <process name> | screen -r <process name> | screen -ls" << endl;
-    cout << endl;
-}
 
 void readcommand(const string& command) {
  
@@ -208,21 +108,9 @@ void readcommand(const string& command) {
     string cmd = (spacePos == string::npos) ? command : command.substr(0, spacePos);
     string arg  = (spacePos == string::npos) ? "" : trim(command.substr(spacePos + 1));
 
-    // only process-smi and exit are recognized (inside a process screen)
-    if (currentScreen != nullptr) {
-        if (cmd == "process-smi") {
-            printProcessSmi(currentScreen);
-        }
-        else if (cmd == "exit") {
-            currentScreen = nullptr;                
-            clearscreen();
-            showheader();
-        }
-        else {
-            cout << "Error: '" << cmd << "' is not recognized in a process screen. "
-                 << "Available commands: process-smi, exit" << endl;
-            cout << endl;
-        }
+    // inside a process screen, only the screen commands are recognized
+    if (isInProcessScreen()) {
+        handleProcessScreenCommand(cmd);
         return;
     }
 
@@ -349,6 +237,12 @@ void readcommand(const string& command) {
     else if (cmd == "report-util") {
         generateReportUtil("csopesy-log.txt");
     }
+    else if (cmd == "process-smi") {
+        printMainProcessSmi();
+    }
+    else if (cmd == "vmstat") {
+        printVmstat();
+    }
     else if (cmd == "screen") {
         handleScreenCommand(arg);
     }
@@ -367,20 +261,32 @@ void readcommand(const string& command) {
 
 void showhelp() {
     cout << "\n========== NekOS Commands ==========\n";
-    cout << "initialize       - Initializes the system using config.txt\n";
+
+    cout << "  [ System & Console ]\n";
+    cout << "initialize       - Initializes the system using config.txt\n";    
+    cout << "help             - Displays the commands and their descriptions\n";
+    cout << "clear            - Clears the console\n";
+    cout << "exit             - Terminates the console\n\n";
+    
+    cout << "  [ Scheduler & Monitoring ]\n";        
     cout << "scheduler-start  - Starts batch dummy process generation\n";
     cout << "scheduler-stop   - Stops batch dummy process generation\n";
     cout << "report-util      - Generates CPU utilization report in csopesy-log.txt\n";
-    cout << "help             - Displays the commands and their descriptions\n";
+    cout << "process-smi      - Shows CPU/memory utilization and the memory used by running processes\n";
+    cout << "vmstat           - Shows memory, CPU tick and paging statistics\n\n";
+    
+    cout << "  [ Screen Commands ]\n";
+    cout << "screen -s <name> <size>    - Creates a new process with that memory size (64 to 65536) and opens its screen\n";
+    cout << "screen -r <name>           - Reopens the screen of a running process\n";
+    cout << "screen -c <name> <size>\n\"<instructions>\"          - Creates a process with 1 to 50 semicolon-separated instructions\n";
+    cout << "screen -ls                 - Lists the running and finished processes\n";
+    cout << "process-smi                - (inside a process screen) Shows the process info and logs\n\n";
+
+    cout << "  [ Marquee Controls ]\n";
     cout << "start_marquee    - Starts the marquee animation\n";
     cout << "stop_marquee     - Stops the marquee animation\n";
     cout << "set_text <text>  - Sets the marquee text\n";
-    cout << "set_speed <ms>   - Sets the marquee refresh rate in milliseconds\n";
-    cout << "screen -s <name> - Creates a new process and opens its screen\n";
-    cout << "screen -r <name> - Reopens the screen of a running process\n";
-    cout << "screen -ls       - Lists the running and finished processes\n";
-    cout << "process-smi      - (inside a process screen) Shows the process info and logs\n";
-    cout << "clear            - Clears the console\n";
-    cout << "exit             - Terminates the console\n";
+    cout << "set_speed <ms>   - Sets the marquee refresh rate in milliseconds\n\n";
+
     cout << "====================================\n\n";
 }
