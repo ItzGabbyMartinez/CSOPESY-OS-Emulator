@@ -111,7 +111,9 @@ void stopbatchgenerator() {
      ostringstream report;
 
      // Protect process and core information while reading
-     scoped_lock lock(processMutex, processListMutex);
+     lock(processMutex, processListMutex); 
+     lock_guard<mutex> dataLock(processMutex, adopt_lock);
+     lock_guard<mutex> listLock(processListMutex, adopt_lock);
 
      int totalCores = systemConfig.numCpu;
      int usedCores = 0;
