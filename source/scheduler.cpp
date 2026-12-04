@@ -2,6 +2,7 @@
 #include "util.h"
 #include "process.h"
 #include "config.h"
+#include "memory.h"
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -41,8 +42,10 @@ thread schedulerThread;                     // the one thread that hands out pro
 // CPU tick counters for vmstat
 atomic<uint64_t> activeCpuTicks(0);
 atomic<uint64_t> idleCpuTicks(0);
-uint64_t getActiveCpuTicks() { return activeCpuTicks; }
-uint64_t getIdleCpuTicks() { return idleCpuTicks; }
+atomic<uint64_t> totalCpuTicks(0);
+uint64_t getActiveCpuTicks() { return activeCpuTicks.load(); }
+uint64_t getIdleCpuTicks() { return idleCpuTicks.load(); }
+uint64_t getTotalCpuTicks() { return totalCpuTicks.load(); }
 
 // Core tracking vectors declared here so functions below can access them
 vector<Process*> coreProcess;               // dynamic array based on systemConfig.numCpu
@@ -139,9 +142,10 @@ void stopbatchgenerator() {
      report << "Active processes (Running / Waiting / Sleeping):\n";
 
      for (const Process& p : allProcesses) {
-         if (p.state == "Running" ||
-             p.state == "Waiting" ||
-             p.state == "Sleeping") {
+         if (!p.memoryViolation &&
+             (p.state == "Running" ||
+              p.state == "Waiting" ||
+              p.state == "Sleeping")) {
 
              string coreStr = (p.coreId >= 0)
                  ? to_string(p.coreId)
@@ -246,8 +250,11 @@ void releaseCore(int coreId) {
     // Note: Caller must already hold processMutex, or we lock it here safely
     Process* p = coreProcess[coreId];           // the process that just finished on this core
     if (p != nullptr) {
-        p->state = "Finished";                  // screen -ls will now list it under finished
+        if (!p->memoryViolation) {
+            p->state = "Finished";              // screen -ls will now list it under finished
+        }
         p->coreId = -1;                         // not on a core anymore
+        memoryManager.releaseProcess(p->id);
     }
     coreProcess[coreId] = nullptr;              // the core is free again
     coreQuantumUsed[coreId] = 0;
@@ -279,25 +286,25 @@ void stopscheduler() {
 
 // helper to write timestamp and core ID to the process's individual text file
 void executePrintToFiles(Process* p, int coreId) {
-    if (p == nullptr) return;
+    if (p == nullptr || p->logs.empty()) return;
 
     string filename = p->name + ".txt";
     ofstream outFile(filename, ios::app);
 
     if (outFile.is_open()) {
-        if (p->pc == 0) { 
+        if (!outFile.seekp(0, ios::end).tellp() || outFile.tellp() == 0) {
             outFile << "Process name: " << p->name << endl;
             outFile << "Logs:" << endl << endl;
         }
 
-        outFile << "(" << getTimestamp() << ") Core:" << coreId 
-                << " \"Hello world from " << p->name << "!\"" << endl;
+        outFile << p->logs.back() << endl;
         outFile.close();
     }
 }
 
 void coreworker(int coreId) {
     while (runScheduler) {
+        totalCpuTicks.fetch_add(1);
         Process* p = nullptr;
         {
             lock_guard<mutex> lock(processMutex);
@@ -305,6 +312,7 @@ void coreworker(int coreId) {
         }
 
         if (p == nullptr) {
+            idleCpuTicks.fetch_add(1);
             this_thread::sleep_for(chrono::milliseconds(5));
             continue;
         }
@@ -312,13 +320,18 @@ void coreworker(int coreId) {
         // Execute step if instructions remain
         bool isDone = false;
         if (p->pc < (int)p->instructions.size()) {
-            if (p->instructions[p->pc].type == PRINT) {
-                executePrintToFiles(p, coreId); 
-            }
+            activeCpuTicks.fetch_add(1);
+            bool isPrint = (p->instructions[p->pc].type == PRINT);
 
             {
                 lock_guard<mutex> lock(processMutex);
-                isDone = executeNext(*p);
+                if (!memoryManager.hasProcess(p->id) && memoryManager.isInitialized()) {
+                    memoryManager.registerProcess(p->id, p->memorySize);
+                }
+                isDone = executeNextDetailed(*p);
+                if (isPrint) {
+                    executePrintToFiles(p, coreId);
+                }
                 coreQuantumUsed[coreId]++;
             }
 
@@ -331,7 +344,10 @@ void coreworker(int coreId) {
 
             // Post-execution state checks
             lock_guard<mutex> lock(processMutex);
-            if (isDone) {
+            if (p->memoryViolation) {
+                releaseCore(coreId);
+            }
+            else if (isDone) {
                 releaseCore(coreId);
             } 
             else if (systemConfig.scheduler == "rr" && 
