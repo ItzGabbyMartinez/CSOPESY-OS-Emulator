@@ -11,6 +11,7 @@
 #include <mutex>
 #include "config.h"
 #include "memory.h"
+#include "report.h"
 #include <exception>
 
 using namespace std;
@@ -349,6 +350,12 @@ void readcommand(const string& command) {
     else if (cmd == "report-util") {
         generateReportUtil("csopesy-log.txt");
     }
+    else if (cmd == "process-smi") {
+        printMainProcessSmi();
+    }
+    else if (cmd == "vmstat") {
+        printVmstat();
+    }
     else if (cmd == "screen") {
         handleScreenCommand(arg);
     }
@@ -367,20 +374,31 @@ void readcommand(const string& command) {
 
 void showhelp() {
     cout << "\n========== NekOS Commands ==========\n";
-    cout << "initialize       - Initializes the system using config.txt\n";
+
+    cout << "  [ System & Console ]\n";
+    cout << "initialize       - Initializes the system using config.txt\n";    
+    cout << "help             - Displays the commands and their descriptions\n";
+    cout << "clear            - Clears the console\n";
+    cout << "exit             - Terminates the console\n";
+    
+    cout << "  [ Scheduler & Monitoring ]\n";        
     cout << "scheduler-start  - Starts batch dummy process generation\n";
     cout << "scheduler-stop   - Stops batch dummy process generation\n";
     cout << "report-util      - Generates CPU utilization report in csopesy-log.txt\n";
-    cout << "help             - Displays the commands and their descriptions\n";
-    cout << "start_marquee    - Starts the marquee animation\n";
-    cout << "stop_marquee     - Stops the marquee animation\n";
-    cout << "set_text <text>  - Sets the marquee text\n";
-    cout << "set_speed <ms>   - Sets the marquee refresh rate in milliseconds\n";
+    cout << "process-smi      - Shows CPU/memory utilization and the memory used by running processes\n";
+    cout << "vmstat           - Shows memory, CPU tick and paging statistics\n";
+    
+    cout << "  [ Screen Commands ]\n";
     cout << "screen -s <name> - Creates a new process and opens its screen\n";
     cout << "screen -r <name> - Reopens the screen of a running process\n";
     cout << "screen -ls       - Lists the running and finished processes\n";
     cout << "process-smi      - (inside a process screen) Shows the process info and logs\n";
-    cout << "clear            - Clears the console\n";
-    cout << "exit             - Terminates the console\n";
+
+    cout << "  [ Marquee Controls ]\n";
+    cout << "start_marquee    - Starts the marquee animation\n";
+    cout << "stop_marquee     - Stops the marquee animation\n";
+    cout << "set_text <text>  - Sets the marquee text\n";
+    cout << "set_speed <ms>   - Sets the marquee refresh rate in milliseconds\n";
+
     cout << "====================================\n\n";
 }
