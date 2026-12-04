@@ -379,26 +379,26 @@ void showhelp() {
     cout << "initialize       - Initializes the system using config.txt\n";    
     cout << "help             - Displays the commands and their descriptions\n";
     cout << "clear            - Clears the console\n";
-    cout << "exit             - Terminates the console\n";
+    cout << "exit             - Terminates the console\n\n";
     
     cout << "  [ Scheduler & Monitoring ]\n";        
     cout << "scheduler-start  - Starts batch dummy process generation\n";
     cout << "scheduler-stop   - Stops batch dummy process generation\n";
     cout << "report-util      - Generates CPU utilization report in csopesy-log.txt\n";
     cout << "process-smi      - Shows CPU/memory utilization and the memory used by running processes\n";
-    cout << "vmstat           - Shows memory, CPU tick and paging statistics\n";
+    cout << "vmstat           - Shows memory, CPU tick and paging statistics\n\n";
     
     cout << "  [ Screen Commands ]\n";
     cout << "screen -s <name> - Creates a new process and opens its screen\n";
     cout << "screen -r <name> - Reopens the screen of a running process\n";
     cout << "screen -ls       - Lists the running and finished processes\n";
-    cout << "process-smi      - (inside a process screen) Shows the process info and logs\n";
+    cout << "process-smi      - (inside a process screen) Shows the process info and logs\n\n";
 
     cout << "  [ Marquee Controls ]\n";
     cout << "start_marquee    - Starts the marquee animation\n";
     cout << "stop_marquee     - Stops the marquee animation\n";
     cout << "set_text <text>  - Sets the marquee text\n";
-    cout << "set_speed <ms>   - Sets the marquee refresh rate in milliseconds\n";
+    cout << "set_speed <ms>   - Sets the marquee refresh rate in milliseconds\n\n";
 
     cout << "====================================\n\n";
 }
