@@ -41,8 +41,8 @@ static ProcessSummary summarizeProcesses() {
     lock_guard<mutex> listLock(processListMutex, adopt_lock);
 
     for (const Process& p : allProcesses) {
-        if (isActiveState(p.state)) summary.activeProcesses++;          // still alive, count it as active
-        else if (p.state == "Finished") summary.inactiveProcesses++;    // done, count it as inactive
+        if (!p.memoryViolation && isActiveState(p.state)) summary.activeProcesses++;          // still alive, count it as active
+        else if (!p.memoryViolation && p.state == "Finished") summary.inactiveProcesses++;    // done, count it as inactive
 
         // coreId stays set while a process sleeps, counts sleeping processes on a core
         if (p.coreId >= 0 && p.state != "Finished") {                   // the process is sitting on a core

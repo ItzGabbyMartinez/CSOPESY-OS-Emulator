@@ -4,12 +4,14 @@
 #include "scheduler.h"
 #include "process.h"
 #include "config.h"
+#include "memory.h"
 #include <iostream>
 #include <string>
 #include <sstream>
 #include <vector>
 #include <cctype>
 #include <mutex>
+#include <iomanip>
 
 using namespace std;
 
@@ -54,8 +56,14 @@ static void printProcessSmi(Process* p) {
 // TODO (Process Representation / memory/scheduler)
 
 static void attachProcessMemory(Process* p, unsigned int memorySize) {
-    (void)p;                // not used until the TODO above is done
-    (void)memorySize;
+    if (p == nullptr) return;
+    p->memorySize = memorySize;
+    if (memoryManager.isInitialized()) {
+        if (memoryManager.hasProcess(p->id)) {
+            memoryManager.releaseProcess(p->id);
+        }
+        memoryManager.registerProcess(p->id, memorySize);
+    }
 }
 
 // Used by screen -r. Returns true if the process was shut down by a memory access violation,
@@ -63,10 +71,14 @@ static void attachProcessMemory(Process* p, unsigned int memorySize) {
 // Placeholder: returns false (no violation) until this is filled in.
 
 static bool getViolationInfo(Process* p, string& time, string& address) {
-    (void)p;                // not used until the TODO above is done
-    (void)time;
-    (void)address;
-    return false;           // no violations are recorded yet
+    if (p == nullptr || !p->memoryViolation) {
+        return false;           // no violations are recorded yet
+    }
+    time = p->violationTime;
+    ostringstream oss;
+    oss << "0x" << hex << p->violatedAddress;
+    address = oss.str();
+    return true;
 }
 
 // ============================================================
@@ -95,6 +107,22 @@ static bool isWholeNumber(const string& s) {
 // an ADD / SUBTRACT value is either a variable name or a number
 static bool isOperand(const string& s) {
     return isVarName(s) || isWholeNumber(s);
+}
+
+// parses a hex memory address like 0x500
+static bool parseHexAddress(const string& s, unsigned int& addr) {
+    if (s.size() <= 2 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X')) return false;
+    for (size_t i = 2; i < s.size(); i++) {
+        if (!isxdigit(static_cast<unsigned char>(s[i]))) return false;
+    }
+    try {
+        unsigned long val = stoul(s, nullptr, 16);
+        if (val > 0xFFFFFFFFUL) return false;
+        addr = static_cast<unsigned int>(val);
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 // splits "a b c" into the words a, b and c
@@ -204,8 +232,32 @@ static bool parseInstruction(const string& text, Instruction& out, string& error
         // in process.h. When those exist, add them here, for example:
         //   READ varC 0x500   -> var1 = "varC", address = 0x500
         //   WRITE 0x500 varA  -> address = 0x500, value or variable = varA
-        error = opcode + " is not supported yet";
-        return false;
+        unsigned int addr = 0;
+        if (opcode == "READ") {
+            if (words.size() != 2 || !isVarName(words[0]) || !parseHexAddress(words[1], addr)) {
+                error = "READ needs a variable name and a hex address, like READ varC 0x500";
+                return false;
+            }
+            out.type = READ;
+            out.var1 = words[0];
+            out.memoryAddress = addr;
+            return true;
+        }
+        else {
+            if (words.size() != 2 || !parseHexAddress(words[0], addr) || !isOperand(words[1])) {
+                error = "WRITE needs a hex address and a value or variable, like WRITE 0x500 varA";
+                return false;
+            }
+            out.type = WRITE;
+            out.memoryAddress = addr;
+            if (isWholeNumber(words[1])) {
+                out.value = stoi(words[1]);
+                out.arg2.clear();
+            } else {
+                out.arg2 = words[1];
+            }
+            return true;
+        }
     }
 
     error = "unknown instruction '" + opcode + "'";
