@@ -2,12 +2,8 @@
 #include "util.h"
 #include "marquee.h"
 #include "scheduler.h"
-#include "process.h"
 #include <iostream>
 #include <string>
-#include <sstream>
-#include <vector>
-#include <cctype>
 #include <conio.h>
 #include <mutex>
 #include "config.h"
