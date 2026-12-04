@@ -6,12 +6,14 @@
 #include <iostream>
 #include <string>
 #include <sstream>
+#include <vector>
 #include <cctype>
 #include <conio.h>
 #include <mutex>
 #include "config.h"
 #include "memory.h"
 #include "report.h"
+#include "screen.h"
 #include <exception>
 
 using namespace std;
@@ -19,9 +21,6 @@ using namespace std;
 // shared command input, ownership synchronization
 string inputBuffer = "";
 mutex inputMutex;
-
-// the process whose screen the user is currently inside (nullptr = main menu)
-static Process* currentScreen = nullptr;
 
 // ============================================================
 // FEATURE 1: CONSOLE UI & COMMAND INTERPRETER
@@ -76,7 +75,7 @@ void runcli() {
                 }
                 
                 if (!command.empty()) {
-                    bool shouldQuit = (command == "exit" && currentScreen == nullptr);
+                    bool shouldQuit = (command == "exit" && !isInProcessScreen());
                     readcommand(command);
 
                     if (shouldQuit) { // only exit if user typed "exit" in the main menu, not inside a process screen
@@ -105,143 +104,6 @@ void runcli() {
     }
 }
 
-// ============================================================
-// SCREEN MULTIPLEXER & PROCESS CLI
-// ============================================================
-
-// > process-smi: prints the process name, ID and logs, then either
-// > "Current instruction line / Lines of code" or "Finished!" when the process is done.
-static void printProcessSmi(Process* p) {
-    lock_guard<mutex> consoleLock(inputMutex);  // lock the console so the output doesn't get mixed with user input
-    lock_guard<mutex> dataLock(processMutex);   // lock the process data so it doesn't change while we're printing it
-
-    cout << "Process name: " << p->name << endl;
-    cout << "ID: " << p->id << endl;
-    cout << "Logs:" << endl;
-    for (const string& line : p->logs) {
-        cout << line << endl;
-    }
-    cout << endl;
-
-    if (p->state == "Finished") {
-        cout << "Finished!" << endl;
-    } else {
-        cout << "Current instruction line: " << p->pc << endl; // uses the index of the nect instruction to be executed
-        cout << "Lines of code: " << p->instructions.size() << endl; 
-    }
-    cout << endl;
-}
-
-// Turns the text typed after "screen -s <name>" into a memory size in bytes.
-// Returns true only when the text is a plain whole number that is a power of 2 from 64 to 65536.
-static bool parseMemorySize(const string& text, unsigned int& size) {
-    if (text.empty()) return false;                     // nothing was typed
-
-    unsigned int value = 0;
-    for (char c : text) {
-        if (!isdigit(static_cast<unsigned char>(c)))    // letters, signs, dots, "0x" and so on are not allowed
-            return false;
-
-        value = value * 10 + (c - '0');                 // add this digit to the number
-        if (value > 65536) return false;                // already above the maximum, stop
-    }
-
-    if (!isValidMemorySize(value)) return false;        // must be a power of 2 from 64 to 65536
-
-    size = value;
-    return true;
-}
-
-// handles: screen -s <name> and screen -r <name> and screen -ls
-static void handleScreenCommand(const string& arg) {
-    istringstream iss(arg);
-    string opt, name, inputSize, extra;
-    iss >> opt >> name >> inputSize >> extra;
-
-    // 1) screen -ls
-    if (opt == "-ls" && name.empty()) {
-        printProcessList(); // lists all processes, both running and finished
-        return;
-    }
-
-    // 2) screen -s / screen -r
-    // screen -s needs a name AND a memory size
-    if (opt == "-s" && !name.empty() && inputSize.empty()) {
-        cout << "Input Error: screen -s requires a memory size. Usage: screen -s <process name> <process memory size>" << endl;
-        cout << endl;
-        return;
-    }
-
-    // -s needs exactly a name and a size, -r needs exactly a name
-    if ((opt == "-s" && !name.empty() && !inputSize.empty() && extra.empty()) ||
-        (opt == "-r" && !name.empty() && inputSize.empty())) {
-
-        // check for valid input first
-        for (char c : name) {
-            if (!isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') {
-                cout << "Input Error: process name may only contain letters, digits, '_' and '-'." << endl;
-                cout << endl;
-                return;
-            }
-        }
-
-        if (opt == "-s") {
-
-            // the size must be a power of 2 from 64 to 65536 bytes
-            unsigned int memorySize = 0;
-            if (!parseMemorySize(inputSize, memorySize)) {
-                cout << "Input Error: invalid memory allocation. "
-                     << "Size must be a power of 2 from 64 to 65536 bytes (2^6 to 2^16)." << endl;
-                cout << endl;
-                return;
-            }
-            // TODO: once Process has a memory size field, store memorySize on the process
-            // (and register it with memoryManager) after createProcess below.
-            
-            // create a new process, give it random instructions, and put it in the ready queue
-            Process* p = createProcess(name);
-            if (p == nullptr) {
-                cout << "Error: a process named '" << name << "' already exists." << endl;
-                cout << endl;
-                return;
-            }
-
-            {
-                lock_guard<mutex> lock(processMutex);
-                generateRandomInstructions(*p);}
-            enqueueProcess(p);
-
-            currentScreen = p; // move into the new process screen
-        }
-        else { 
-            // reopen a process 
-            Process* p = findProcess(name);
-            bool finished = false;
-
-            if (p != nullptr) { // process found, check if it's finished
-                lock_guard<mutex> lock(processMutex);
-                finished = (p->state == "Finished");
-            }
-
-            if (p == nullptr || finished) { // process not found or already finished
-                cout << "Process " << name << " not found." << endl;
-                cout << endl;
-                return;}
-
-            currentScreen = p;
-        }
-
-        // move into the process screen: clear the console, then show the process info
-        clearscreen();
-        printProcessSmi(currentScreen);
-        return;
-    }
-
-    // anything else BESIDES -s, -r, and -ls is not a valid screen command
-    cout << "Input Error: invalid screen command." << endl;
-    cout << "Usage: screen -s <process name> <process memory size> | screen -r <process name> | screen -ls" << endl;
-    cout << endl;
-}
 
 void readcommand(const string& command) {
  
@@ -250,21 +112,9 @@ void readcommand(const string& command) {
     string cmd = (spacePos == string::npos) ? command : command.substr(0, spacePos);
     string arg  = (spacePos == string::npos) ? "" : trim(command.substr(spacePos + 1));
 
-    // only process-smi and exit are recognized (inside a process screen)
-    if (currentScreen != nullptr) {
-        if (cmd == "process-smi") {
-            printProcessSmi(currentScreen);
-        }
-        else if (cmd == "exit") {
-            currentScreen = nullptr;                
-            clearscreen();
-            showheader();
-        }
-        else {
-            cout << "Error: '" << cmd << "' is not recognized in a process screen. "
-                 << "Available commands: process-smi, exit" << endl;
-            cout << endl;
-        }
+    // inside a process screen, only the screen commands are recognized
+    if (isInProcessScreen()) {
+        handleProcessScreenCommand(cmd);
         return;
     }
 
@@ -432,6 +282,7 @@ void showhelp() {
     cout << "  [ Screen Commands ]\n";
     cout << "screen -s <name> <size>    - Creates a new process with that memory size (64 to 65536) and opens its screen\n";
     cout << "screen -r <name>           - Reopens the screen of a running process\n";
+    cout << "screen -c <name> <size>\n\"<instructions>\"          - Creates a process with 1 to 50 semicolon-separated instructions\n";
     cout << "screen -ls                 - Lists the running and finished processes\n";
     cout << "process-smi                - (inside a process screen) Shows the process info and logs\n\n";
 
