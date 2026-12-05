@@ -4,12 +4,14 @@
 #include "scheduler.h"
 #include "process.h"
 #include "config.h"
+#include "memory.h"
 #include <iostream>
 #include <string>
 #include <sstream>
 #include <vector>
 #include <cctype>
 #include <mutex>
+#include <iomanip>
 
 using namespace std;
 
@@ -50,23 +52,19 @@ static void printProcessSmi(Process* p) {
 // These are already linked to the screen commands, they dont do anything yett.
 // ============================================================
 
-// Called right after screen -s or screen -c creates a process, before it goes in the ready queue.
-// TODO (Process Representation / memory/scheduler)
-
-static void attachProcessMemory(Process* p, unsigned int memorySize) {
-    (void)p;                // not used until the TODO above is done
-    (void)memorySize;
-}
-
 // Used by screen -r. Returns true if the process was shut down by a memory access violation,
 // and fills in the time (HH:MM:SS) and the hex address (for example "0x500") of that violation.
 // Placeholder: returns false (no violation) until this is filled in.
 
 static bool getViolationInfo(Process* p, string& time, string& address) {
-    (void)p;                // not used until the TODO above is done
-    (void)time;
-    (void)address;
-    return false;           // no violations are recorded yet
+    if (p == nullptr || !p->memoryViolation) {
+        return false;           // no violations are recorded yet
+    }
+    time = p->violationTime;
+    ostringstream oss;
+    oss << "0x" << hex << p->violatedAddress;
+    address = oss.str();
+    return true;
 }
 
 // ============================================================
@@ -95,6 +93,22 @@ static bool isWholeNumber(const string& s) {
 // an ADD / SUBTRACT value is either a variable name or a number
 static bool isOperand(const string& s) {
     return isVarName(s) || isWholeNumber(s);
+}
+
+// parses a hex memory address like 0x500
+static bool parseHexAddress(const string& s, unsigned int& addr) {
+    if (s.size() <= 2 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X')) return false;
+    for (size_t i = 2; i < s.size(); i++) {
+        if (!isxdigit(static_cast<unsigned char>(s[i]))) return false;
+    }
+    try {
+        unsigned long val = stoul(s, nullptr, 16);
+        if (val > 0xFFFFFFFFUL) return false;
+        addr = static_cast<unsigned int>(val);
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 // splits "a b c" into the words a, b and c
@@ -204,8 +218,32 @@ static bool parseInstruction(const string& text, Instruction& out, string& error
         // in process.h. When those exist, add them here, for example:
         //   READ varC 0x500   -> var1 = "varC", address = 0x500
         //   WRITE 0x500 varA  -> address = 0x500, value or variable = varA
-        error = opcode + " is not supported yet";
-        return false;
+        unsigned int addr = 0;
+        if (opcode == "READ") {
+            if (words.size() != 2 || !isVarName(words[0]) || !parseHexAddress(words[1], addr)) {
+                error = "READ needs a variable name and a hex address, like READ varC 0x500";
+                return false;
+            }
+            out.type = READ;
+            out.var1 = words[0];
+            out.memoryAddress = addr;
+            return true;
+        }
+        else {
+            if (words.size() != 2 || !parseHexAddress(words[0], addr) || !isOperand(words[1])) {
+                error = "WRITE needs a hex address and a value or variable, like WRITE 0x500 varA";
+                return false;
+            }
+            out.type = WRITE;
+            out.memoryAddress = addr;
+            if (isWholeNumber(words[1])) {
+                out.value = stoi(words[1]);
+                out.arg2.clear();
+            } else {
+                out.arg2 = words[1];
+            }
+            return true;
+        }
     }
 
     error = "unknown instruction '" + opcode + "'";
@@ -344,8 +382,8 @@ static void handleScreenC(const string& arg) {
         built.push_back(ins);
     }
 
-    // everything is valid, so create the process the same way screen -s does
-    Process* p = createProcess(name);
+    // everything is valid, so create the process with the memory size the user typed
+    Process* p = createProcess(name, memorySize);
     if (p == nullptr) {                                 // someone else took the name a moment ago
         cout << "Error: a process named '" << name << "' already exists." << endl;
         cout << endl;
@@ -356,7 +394,6 @@ static void handleScreenC(const string& arg) {
         lock_guard<mutex> lock(processMutex);
         p->instructions = built;                        // use the user's instructions, not random ones
     }
-    attachProcessMemory(p, memorySize);                 // PLACEHOLDER: stores the size / registers the memory
     enqueueProcess(p);                                  // put it in the ready queue
 
     currentScreen = p;                                  // move into the new process screen
@@ -412,10 +449,9 @@ void handleScreenCommand(const string& arg) {
                 cout << endl;
                 return;
             }
-            // (memorySize is stored and registered by attachProcessMemory below, once the process exists)
-
-            // create a new process, give it random instructions, and put it in the ready queue
-            Process* p = createProcess(name);
+            // create the process with the memory size the user typed. This has to happen BEFORE
+            // generateRandomInstructions, because READ/WRITE addresses are picked from p->memorySize.
+            Process* p = createProcess(name, memorySize);
             if (p == nullptr) {
                 cout << "Error: a process named '" << name << "' already exists." << endl;
                 cout << endl;
@@ -424,8 +460,8 @@ void handleScreenCommand(const string& arg) {
 
             {
                 lock_guard<mutex> lock(processMutex);
-                generateRandomInstructions(*p);}
-            attachProcessMemory(p, memorySize);   // PLACEHOLDER: stores the size / registers the memory
+                generateRandomInstructions(*p);
+            }
             enqueueProcess(p);
 
             currentScreen = p; // move into the new process screen

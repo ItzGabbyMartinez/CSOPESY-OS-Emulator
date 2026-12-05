@@ -105,19 +105,19 @@ private:
     BackingStore backingStore;
     std::deque<int> fifoQueue;
 
-    // MO2 - Internal memory access helpers
+    // MO2 - Internal memory access helpers (caller must already hold memoryMutex)
     MemoryAccessStatus handlePageFaultLocked(
         int processId,
         unsigned int virtualAddress
     );
 
-    MemoryAccessStatus validateAccess(
+    MemoryAccessStatus validateAccessLocked(
         int processId,
         unsigned int virtualAddress,
         unsigned int accessSize
     ) const;
 
-    MemoryAccessStatus resolveAddress(
+    MemoryAccessStatus resolveAddressLocked(
         int processId,
         unsigned int virtualAddress,
         unsigned int& physicalAddress

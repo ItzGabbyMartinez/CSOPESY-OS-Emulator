@@ -1,4 +1,3 @@
-
 #pragma once
 
 #include <cstdint>
@@ -18,6 +17,15 @@ private:
     std::string filename;
 
     mutable std::mutex storeMutex;
+
+    // In-memory copy of the file's pages, so page in / page out does not have to
+    // read the whole file every time. Only used after this object has written to
+    // the file (initialize, savePage, removePage, removeProcess). Until then, every
+    // read goes to the file like before.
+    PageData cache;
+    bool cacheValid = false;
+
+    bool ensureCache();
 
     bool loadAll(PageData& pages) const;
 

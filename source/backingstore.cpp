@@ -1,4 +1,3 @@
-
 #include "backingstore.h"
 
 #include <fstream>
@@ -14,9 +13,30 @@ bool BackingStore::initialize()
 {
     std::lock_guard<std::mutex> lock(storeMutex);
 
-    PageData emptyPages;
+    cache.clear();
 
-    return saveAll(emptyPages);
+    if (!saveAll(cache)) {
+        cacheValid = false;
+        return false;
+    }
+
+    cacheValid = true;
+
+    return true;
+}
+
+// Load the file into the in-memory copy once (caller must hold storeMutex)
+bool BackingStore::ensureCache()
+{
+    if (cacheValid)
+        return true;
+
+    if (!loadAll(cache))
+        return false;
+
+    cacheValid = true;
+
+    return true;
 }
 
 // Read all stored pages from the backing store
@@ -105,22 +125,26 @@ bool BackingStore::saveAll(const PageData& pages) const
         const std::vector<uint8_t>& data =
             entry.second;
 
-        file << std::dec
-             << processId << " "
-             << pageNumber << " "
-             << data.size();
+        // Build the whole line first, then write it in one go
+        static const char HEX[] = "0123456789abcdef";
+
+        std::string line =
+            std::to_string(processId) + " " +
+            std::to_string(pageNumber) + " " +
+            std::to_string(data.size());
+
+        line.reserve(line.size() + data.size() * 3 + 1);
 
         // Store actual page contents in hexadecimal
         for (uint8_t byte : data) {
-
-            file << " "
-                 << std::hex
-                 << std::setw(2)
-                 << std::setfill('0')
-                 << static_cast<unsigned int>(byte);
+            line += ' ';
+            line += HEX[byte >> 4];
+            line += HEX[byte & 0x0F];
         }
 
-        file << "\n";
+        line += '\n';
+
+        file << line;
 
         if (!file)
             return false;
@@ -145,15 +169,13 @@ bool BackingStore::savePage(
         return false;
     }
 
-    PageData pages;
-
-    if (!loadAll(pages))
+    if (!ensureCache())
         return false;
 
     // Insert or update the page
-    pages[{processId, pageNumber}] = data;
+    cache[{processId, pageNumber}] = data;
 
-    return saveAll(pages);
+    return saveAll(cache);
 }
 
 // Retrieve a previously evicted page
@@ -163,6 +185,17 @@ bool BackingStore::loadPage(
     std::vector<uint8_t>& data) const
 {
     std::lock_guard<std::mutex> lock(storeMutex);
+
+    if (cacheValid) {
+        auto it = cache.find({processId, pageNumber});
+
+        if (it == cache.end())
+            return false;
+
+        data = it->second;
+
+        return true;
+    }
 
     PageData pages;
 
@@ -202,15 +235,13 @@ bool BackingStore::removePage(
 {
     std::lock_guard<std::mutex> lock(storeMutex);
 
-    PageData pages;
-
-    if (!loadAll(pages))
+    if (!ensureCache())
         return false;
 
-    if (pages.erase({processId, pageNumber}) == 0)
+    if (cache.erase({processId, pageNumber}) == 0)
         return false;
 
-    return saveAll(pages);
+    return saveAll(cache);
 }
 
 // Remove all stored pages belonging to a process
@@ -218,23 +249,28 @@ bool BackingStore::removeProcess(int processId)
 {
     std::lock_guard<std::mutex> lock(storeMutex);
 
-    PageData pages;
-
-    if (!loadAll(pages))
+    if (!ensureCache())
         return false;
 
-    for (auto it = pages.begin();
-         it != pages.end();) {
+    bool removedAny = false;
+
+    for (auto it = cache.begin();
+         it != cache.end();) {
 
         if (it->first.first == processId) {
-            it = pages.erase(it);
+            it = cache.erase(it);
+            removedAny = true;
         }
         else {
             ++it;
         }
     }
 
-    return saveAll(pages);
+    // Nothing to remove: no need to rewrite the file
+    if (!removedAny)
+        return true;
+
+    return saveAll(cache);
 }
 
 // Count the total number of stored pages

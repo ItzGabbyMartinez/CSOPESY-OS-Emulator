@@ -427,7 +427,7 @@ MemoryStats MemoryManager::getStats() const
     return stats;
 }
 
-MemoryAccessStatus MemoryManager::validateAccess(
+MemoryAccessStatus MemoryManager::validateAccessLocked(
     int processId,
     unsigned int virtualAddress,
     unsigned int accessSize) const
@@ -454,7 +454,7 @@ MemoryAccessStatus MemoryManager::validateAccess(
     return MemoryAccessStatus::SUCCESS;
 }
 
-MemoryAccessStatus MemoryManager::resolveAddress(
+MemoryAccessStatus MemoryManager::resolveAddressLocked(
     int processId,
     unsigned int virtualAddress,
     unsigned int& physicalAddress)
@@ -493,7 +493,7 @@ MemoryAccessStatus MemoryManager::readMemory(
     std::lock_guard<std::mutex> lock(memoryMutex);
 
     MemoryAccessStatus status =
-        validateAccess(
+        validateAccessLocked(
             processId,
             virtualAddress,
             2
@@ -509,7 +509,7 @@ MemoryAccessStatus MemoryManager::readMemory(
 
         unsigned int physicalAddress;
 
-        status = resolveAddress(
+        status = resolveAddressLocked(
             processId,
             virtualAddress + i,
             physicalAddress
@@ -536,7 +536,7 @@ MemoryAccessStatus MemoryManager::writeMemory(
     std::lock_guard<std::mutex> lock(memoryMutex);
 
     MemoryAccessStatus status =
-        validateAccess(
+        validateAccessLocked(
             processId,
             virtualAddress,
             2
@@ -550,7 +550,7 @@ MemoryAccessStatus MemoryManager::writeMemory(
 
         unsigned int physicalAddress;
 
-        status = resolveAddress(
+        status = resolveAddressLocked(
             processId,
             virtualAddress + i,
             physicalAddress
