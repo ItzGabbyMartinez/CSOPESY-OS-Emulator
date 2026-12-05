@@ -1,0 +1,20 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build NekOS",
+      "type": "shell",
+      "command": "g++",
+      "args": [
+        "-std=c++17", "-pthread", "-static",
+        "main.cpp", "cli.cpp", "util.cpp", "marquee.cpp", "scheduler.cpp",
+        "process.cpp", "screen.cpp", "config.cpp", "memory.cpp",
+        "backingstore.cpp", "report.cpp",
+        "-o", "csopesy.exe"
+      ],
+      "options": { "cwd": "${workspaceFolder}/source" },
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    }
+  ]
+}

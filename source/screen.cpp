@@ -52,20 +52,6 @@ static void printProcessSmi(Process* p) {
 // These are already linked to the screen commands, they dont do anything yett.
 // ============================================================
 
-// Called right after screen -s or screen -c creates a process, before it goes in the ready queue.
-// TODO (Process Representation / memory/scheduler)
-
-static void attachProcessMemory(Process* p, unsigned int memorySize) {
-    if (p == nullptr) return;
-    p->memorySize = memorySize;
-    if (memoryManager.isInitialized()) {
-        if (memoryManager.hasProcess(p->id)) {
-            memoryManager.releaseProcess(p->id);
-        }
-        memoryManager.registerProcess(p->id, memorySize);
-    }
-}
-
 // Used by screen -r. Returns true if the process was shut down by a memory access violation,
 // and fills in the time (HH:MM:SS) and the hex address (for example "0x500") of that violation.
 // Placeholder: returns false (no violation) until this is filled in.
@@ -396,8 +382,8 @@ static void handleScreenC(const string& arg) {
         built.push_back(ins);
     }
 
-    // everything is valid, so create the process the same way screen -s does
-    Process* p = createProcess(name);
+    // everything is valid, so create the process with the memory size the user typed
+    Process* p = createProcess(name, memorySize);
     if (p == nullptr) {                                 // someone else took the name a moment ago
         cout << "Error: a process named '" << name << "' already exists." << endl;
         cout << endl;
@@ -408,7 +394,6 @@ static void handleScreenC(const string& arg) {
         lock_guard<mutex> lock(processMutex);
         p->instructions = built;                        // use the user's instructions, not random ones
     }
-    attachProcessMemory(p, memorySize);                 // PLACEHOLDER: stores the size / registers the memory
     enqueueProcess(p);                                  // put it in the ready queue
 
     currentScreen = p;                                  // move into the new process screen
@@ -464,10 +449,9 @@ void handleScreenCommand(const string& arg) {
                 cout << endl;
                 return;
             }
-            // (memorySize is stored and registered by attachProcessMemory below, once the process exists)
-
-            // create a new process, give it random instructions, and put it in the ready queue
-            Process* p = createProcess(name);
+            // create the process with the memory size the user typed. This has to happen BEFORE
+            // generateRandomInstructions, because READ/WRITE addresses are picked from p->memorySize.
+            Process* p = createProcess(name, memorySize);
             if (p == nullptr) {
                 cout << "Error: a process named '" << name << "' already exists." << endl;
                 cout << endl;
@@ -476,8 +460,8 @@ void handleScreenCommand(const string& arg) {
 
             {
                 lock_guard<mutex> lock(processMutex);
-                generateRandomInstructions(*p);}
-            attachProcessMemory(p, memorySize);   // PLACEHOLDER: stores the size / registers the memory
+                generateRandomInstructions(*p);
+            }
             enqueueProcess(p);
 
             currentScreen = p; // move into the new process screen

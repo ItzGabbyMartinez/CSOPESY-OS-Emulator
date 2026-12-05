@@ -52,6 +52,9 @@ vector<Process*> coreProcess;               // dynamic array based on systemConf
 vector<int> coreQuantumUsed;                // tracks RR quantum ticks per core
 vector<thread> coreThreads;                 // dynamic worker threads
 
+// SLEEP: processes that gave up their core and are counting down sleepTicksLeft.
+vector<Process*> sleepingProcesses;
+
 // helper for screen -s <name> (and scheduler-start) to push a new process into readyQueue
 void enqueueProcess(Process* p) {
     if (p == nullptr) return;
@@ -224,7 +227,23 @@ void runscheduler() {
     while (runScheduler) {                      // keep looping until stopscheduler() turns the flag off
         {
             lock_guard<mutex> lock(processMutex);       // lock the process info
-            
+
+            for (size_t i = 0; i < sleepingProcesses.size(); ) {
+                Process* sp = sleepingProcesses[i];
+                sp->sleepTicksLeft--;
+                if (sp->sleepTicksLeft <= 0) {
+                    sp->sleepTicksLeft = 0;
+                    sp->state = "Waiting";              // back in line for a core
+                    {
+                        lock_guard<mutex> q(readyQueueMutex);
+                        readyQueue.push(sp);
+                    }
+                    sleepingProcesses.erase(sleepingProcesses.begin() + i);
+                } else {
+                    i++;
+                }
+            }
+
             for (int core = 0; core < systemConfig.numCpu; core++) {      // go through each core
                 if (coreProcess[core] == nullptr) {
                     lock_guard<mutex> q(readyQueueMutex);       // lock ready queue independently
@@ -346,6 +365,18 @@ void coreworker(int coreId) {
             lock_guard<mutex> lock(processMutex);
             if (p->memoryViolation) {
                 releaseCore(coreId);
+            }
+            else if (p->state == "Sleeping") {
+                if (p->sleepTicksLeft > 0) {
+                    p->coreId = -1;
+                    coreProcess[coreId] = nullptr;
+                    coreQuantumUsed[coreId] = 0;
+                    sleepingProcesses.push_back(p);
+                } else {
+                    // SLEEP 0: nothing to wait for, keep running
+                    p->state = "Running";
+                    if (isDone) releaseCore(coreId);
+                }
             }
             else if (isDone) {
                 releaseCore(coreId);
